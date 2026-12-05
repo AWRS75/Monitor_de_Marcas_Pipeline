@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Monitoramento de Marca</title>
+    <!-- Importando o Bootstrap para deixar o design bonito -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .navbar { background-color: #820AD1; } /* Roxo estilo Nubank */
+        .card { border: none; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); transition: transform 0.3s; }
+        .card:hover { transform: translateY(-5px); }
+        .card-header { background-color: white; border-bottom: 2px solid #820AD1; font-weight: bold; color: #333; border-radius: 10px 10px 0 0 !important; }
+        .img-fluid { border-radius: 5px; }
+        .btn-download { background-color: #820AD1; color: white; border-radius: 20px; }
+        .btn-download:hover { background-color: #6200a3; color: white; }
+    </style>
+</head>
+<body>
+
+    <!-- Barra de Navegação -->
+    <nav class="navbar navbar-dark mb-4">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1"><i class="bi bi-graph-up-arrow"></i> Dashboard de BI - Monitoramento de Marca</span>
+            <span class="navbar-text text-white">Aluno: AWRS75</span>
+        </div>
+    </nav>
+
+    <div class="container">
+        <!-- Cartões de Resumo -->
+        <div class="row mb-4 text-center">
+            <div class="col-md-4">
+                <div class="card p-3">
+                    <h5 class="text-success">Positivo</h5>
+                    <h2 class="fw-bold">45%</h2>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-3">
+                    <h5 class="text-danger">Negativo</h5>
+                    <h2 class="fw-bold">45%</h2>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-3">
+                    <h5 class="text-secondary">Neutro</h5>
+                    <h2 class="fw-bold">10%</h2>
+                </div>
+            </div>
+        </div>
+
+        <!-- Área de Gráficos -->
+        <div class="row">
+            <!-- Gráfico TF-IDF -->
+            <div class="col-md-6 mb-4">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-bar-chart-line"></i> Termos de Maior Peso (TF-IDF)</div>
+                    <div class="card-body text-center">
+                        <!-- O caminho da imagem aponta para a pasta que o Python gerou -->
+                        <img src="outputs/tfidf_top_termos.png" class="img-fluid" alt="Gráfico TF-IDF">
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Gráfico Sentimentos -->
+            <div class="col-md-6 mb-4">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-pie-chart"></i> Distribuição de Sentimentos</div>
+                    <div class="card-body text-center">
+                        <img src="outputs/distribuicao_sentimentos.png" class="img-fluid" alt="Gráfico de Sentimentos">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Gráfico Série Temporal -->
+            <div class="col-md-12 mb-4">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-activity"></i> Surtos de Menções ao Longo do Tempo</div>
+                    <div class="card-body text-center">
+                        <img src="outputs/serie_temporal.png" class="img-fluid w-75" alt="Gráfico Série Temporal">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Área de Downloads -->
+        <div class="row mt-4 mb-5">
+            <div class="col-md-12">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-download"></i> Downloads de Dados (CSV)</div>
+                    <div class="card-body d-flex justify-content-around flex-wrap">
+                        <!-- Link de download direto dos arquivos CSV -->
+                        <a href="outputs/resultados.csv" download class="btn btn-download m-2"><i class="bi bi-file-earmark-spreadsheet"></i> Baixar Resultados Completos</a>
+                        <a href="outputs/top_tfidf.csv" download class="btn btn-download m-2"><i class="bi bi-file-earmark-spreadsheet"></i> Baixar Top Termos TF-IDF</a>
+                        <a href="outputs/resumo_sentimentos.csv" download class="btn btn-download m-2"><i class="bi bi-file-earmark-spreadsheet"></i> Baixar Resumo de Sentimentos</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="text-center py-3 bg-dark text-white">
+        <p class="mb-0">Trabalho Final - Análise de Dados de Redes Sociais para Monitoramento de Marca</p>
+    </footer>
+
+</body>
+</html>
