@@ -1,0 +1,21 @@
+autor_hash,texto_sanitizado,texto_normalizado,sentimento,data,fonte
+d0949eea75cd7035,"Adorei o novo app, muito rápido e intuitivo!",adorar novo app rápido intuitivo,positivo,2026-01-01,r/demo
+fff3b79eb12448c6,"O atendimento é péssimo, ninguém responde o chat.",atendimento péssimo ninguém responder chat,negativo,2026-01-02,r/demo
+36fff7a57836d035,App travando toda hora depois da última atualização.,app travar todo hora de o último atualização,negativo,2026-01-03,r/demo
+133c5dd31ca650bf,"Melhor banco digital que já usei, recomendo!",bom banco digital usaber recomendo,positivo,2026-01-04,r/demo
+65b9d8d2a7aa4bf6,"Cobrança indevida, tô tentando cancelar há dias.",cobrança indevido tentar cancelar dia,neutro,2026-01-05,r/demo
+9eb69e2f9e550935,"Suporte resolveu meu problema rápido, parabéns.",suporte resolver problema rápido parabéns,positivo,2026-01-06,r/demo
+d0949eea75cd7035,"Não consigo fazer Pix, sempre dá erro.",consigar fazer pix sempre dar erro,negativo,2026-01-07,r/demo
+fff3b79eb12448c6,"Interface linda, mas o app é lento.",interface lindar app lento,neutro,2026-01-08,r/demo
+36fff7a57836d035,Estou muito satisfeito com as taxas baixas.,satisfeito taxa baixo,positivo,2026-01-09,r/demo
+133c5dd31ca650bf,"O aplicativo caiu e perdi acesso à conta, absurdo.",aplicativo cair perdi acesso a o conta absurdo,negativo,2026-01-10,r/demo
+65b9d8d2a7aa4bf6,"Atendimento nota 10, me ajudaram na hora.",atendimento nota ajudar em o hora,positivo,2026-01-11,r/demo
+9eb69e2f9e550935,"Sistema fora do ar de novo, que raiva.",sistema de o novo raivar,negativo,2026-01-12,r/demo
+d0949eea75cd7035,Gostei da nova funcionalidade de investimentos.,gostar de o novo funcionalidade investimento,positivo,2026-01-13,r/demo
+fff3b79eb12448c6,"Cancelamento difícil, burocracia demais.",cancelamento difícil burocracia demais,negativo,2026-01-14,r/demo
+36fff7a57836d035,Melhor decisão foi migrar pra essa marca.,bom decisão migrar pra marca,positivo,2026-01-15,r/demo
+133c5dd31ca650bf,"Taxa abusiva, vou trocar de banco.",taxa abusivo trocar banco,negativo,2026-01-16,r/demo
+65b9d8d2a7aa4bf6,O chat do app é rápido e eficiente.,chat de o app rápido eficiente,positivo,2026-01-17,r/demo
+9eb69e2f9e550935,"Erro no login, não consigo entrar.",erro em o login consigar entrar,negativo,2026-01-18,r/demo
+d0949eea75cd7035,"Produto excelente, superou expectativas.",produto excelente superar expectativa,positivo,2026-01-19,r/demo
+fff3b79eb12448c6,"Péssima experiência, app instável.",péssimo experiência app instável,negativo,2026-01-20,r/demo

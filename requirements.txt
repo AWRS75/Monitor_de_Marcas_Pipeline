@@ -1,0 +1,11 @@
+pandas
+numpy
+pyjanitor
+nltk
+spacy
+scikit-learn
+leia
+matplotlib
+seaborn
+praw
+python-dotenv
