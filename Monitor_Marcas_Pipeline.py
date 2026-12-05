@@ -1,5 +1,6 @@
 # =============================================================================
-# PIPELINE DE MONITORAMENTO DE MARCA - FONTE: YOUTUBE DATA API V3
+# PIPELINE END-TO-END DE MONITORAMENTO DE MARCA + DASHBOARD INTELIGENTE
+# Fonte: YouTube Data API v3 | Conformidade: LGPD | PLN: spaCy/NLTK + TF-IDF
 # =============================================================================
 import os
 import re
@@ -7,6 +8,7 @@ import time
 import hashlib
 import logging
 import urllib.robotparser
+from datetime import datetime
 
 import pandas as pd
 import numpy as np
@@ -15,51 +17,66 @@ import nltk
 import spacy
 import matplotlib.pyplot as plt
 import seaborn as sns
+import plotly.graph_objects as go
+import plotly.express as px
 
 from nltk.corpus import stopwords
+from nltk.stem import RSLPStemmer
 from sklearn.feature_extraction.text import TfidfVectorizer
 from dotenv import load_dotenv
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
+# =============================================================================
+# CONFIGURAÇÕES INICIAIS
+# =============================================================================
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger(__name__)
 
+MARCA = "Nubank"
 SALT = os.getenv("HASH_SALT", "salt_academico_2026")
 PASTA_SAIDA = "outputs"
 os.makedirs(PASTA_SAIDA, exist_ok=True)
 
 nltk.download("stopwords", quiet=True)
-STOPWORDS_PT = set(stopwords.words("portuguese"))
+nltk.download("rslp", quiet=True)
+STOPWORDS_PT = set(stopwords.words("portuguese")) | {
+    "pra", "pro", "tá", "né", "vcs", "vc", "aqui", "ainda", "sobre", "vai", "vou", "ter", "fazer", "ser"
+}
+STEMMER_PT = RSLPStemmer()
 
 try:
     NLP = spacy.load("pt_core_news_sm")
+    METODO_PLN = "spaCy (Lemmatization)"
 except OSError:
     NLP = None
+    METODO_PLN = "NLTK (RSLPStemmer)"
 
 
 # =============================================================================
-# ETAPA 2: COLETA AUTOMATIZADA (YOUTUBE)
+# ETAPA 2: COLETA AUTOMATIZADA E ETIQUETA DE RASPAGEM (YOUTUBE API V3)
 # =============================================================================
-def verificar_robots_txt(url_base="https://www.youtube.com"):
+def verificar_robots_txt(url_base: str = "https://www.youtube.com") -> bool:
     rp = urllib.robotparser.RobotFileParser()
     rp.set_url(f"{url_base}/robots.txt")
     try:
         rp.read()
-        logger.info(f"[ROBOTS.TXT] Permitido: {rp.can_fetch('*', url_base)}")
+        permitido = rp.can_fetch("*", url_base)
+        logger.info(f"[ROBOTS.TXT] Permitido: {permitido}")
+        return permitido
     except Exception as e:
         logger.warning(f"[ROBOTS.TXT] Não foi possível verificar: {e}")
+        return True
 
 
-def coletar_youtube(termo_busca: str, max_videos: int = 5, max_coments: int = 50) -> pd.DataFrame:
+def coletar_youtube(termo_busca: str, max_videos: int = 8, max_coments: int = 50) -> pd.DataFrame:
     verificar_robots_txt()
     api_key = os.getenv("YOUTUBE_API_KEY")
     if not api_key:
-        logger.error("Chave YOUTUBE_API_KEY ausente no .env. Usando dados demo.")
+        logger.error("Chave YOUTUBE_API_KEY ausente no .env. Usando dataset de demonstração.")
         return _dados_demo()
 
-    # cache_discovery=False remove o aviso do oauth2client
     youtube = build("youtube", "v3", developerKey=api_key, cache_discovery=False)
     registros = []
 
@@ -69,17 +86,18 @@ def coletar_youtube(termo_busca: str, max_videos: int = 5, max_coments: int = 50
             part="id,snippet",
             maxResults=max_videos,
             type="video",
-            relevanceLanguage="pt"
+            relevanceLanguage="pt",
+            order="relevance"
         ).execute()
 
         itens = search_response.get("items", [])
-        logger.info(f"Vídeos retornados na busca: {len(itens)}")
+        logger.info(f"Vídeos encontrados para '{termo_busca}': {len(itens)}")
 
         for item in itens:
             id_info = item.get("id", {})
             vid = id_info.get("videoId") if isinstance(id_info, dict) else None
+            titulo_video = item.get("snippet", {}).get("title", "Sem título")
             if not vid:
-                logger.warning(f"Item sem videoId ignorado: {id_info}")
                 continue
 
             try:
@@ -87,21 +105,23 @@ def coletar_youtube(termo_busca: str, max_videos: int = 5, max_coments: int = 50
                     part="snippet",
                     videoId=vid,
                     maxResults=max_coments,
-                    textFormat="plainText"
+                    textFormat="plainText",
+                    order="relevance"
                 ).execute()
 
                 for c in coments.get("items", []):
                     snippet = c.get("snippet", {}).get("topLevelComment", {}).get("snippet", {})
                     registros.append({
-                        "autor_original": snippet.get("authorDisplayName", "Anônimo"),
-                        "texto": snippet.get("textDisplay", ""),
-                        "data": pd.to_datetime(snippet.get("publishedAt"), errors="coerce"),
-                        "fonte": f"YouTube/{vid}",
-                        "score": snippet.get("likeCount", 0),
-                        "num_comentarios": c.get("snippet", {}).get("totalReplyCount", 0)
+                        "Autor Original": snippet.get("authorDisplayName", "Anônimo"),
+                        "Texto": snippet.get("textDisplay", ""),
+                        "Data": pd.to_datetime(snippet.get("publishedAt"), errors="coerce"),
+                        "Fonte": f"YouTube/{vid}",
+                        "Video Titulo": titulo_video,
+                        "Score": snippet.get("likeCount", 0),
+                        "Num Comentarios": c.get("snippet", {}).get("totalReplyCount", 0)
                     })
 
-                time.sleep(1)  # Rate limiting
+                time.sleep(1.0)  # Rate Limiting ético
 
             except HttpError as e:
                 if e.resp.status == 403:
@@ -116,175 +136,434 @@ def coletar_youtube(termo_busca: str, max_videos: int = 5, max_coments: int = 50
         return pd.DataFrame(registros)
 
     except HttpError as e:
-        logger.error(f"Erro HTTP na busca da API ({e.resp.status}): {e}")
+        logger.error(f"Erro HTTP na busca ({e.resp.status}): {e}")
         return _dados_demo()
     except Exception as e:
         logger.error(f"Erro inesperado na API: {e}")
         return _dados_demo()
 
 
-def _dados_demo():
-    logger.warning("Usando dataset de demonstração (fallback).")
-    textos = [
-        "Adorei o app!",
-        "Atendimento péssimo.",
-        "App travando.",
-        "Melhor banco!",
-        "Cobrança indevida."
+def _dados_demo() -> pd.DataFrame:
+    logger.warning("Ativando dataset de demonstração (fallback).")
+    dados = [
+        ("user_1", "Adorei a caixinha do Nubank, rendimento ótimo e app muito fácil!", "2026-11-28", 45, 4),
+        ("user_2", "Atendimento péssimo no chat, minha conta bloqueada sem motivo. CPF 123.456.789-00", "2026-11-29", 82, 19),
+        ("user_3", "App fora do ar e travando na hora do pix! Contato: teste@email.com", "2026-11-30", 120, 31),
+        ("user_3", "App fora do ar e travando na hora do pix! Contato: teste@email.com", "2026-11-30", 120, 31),  # duplicata
+        ("user_4", "Não gostei do limite do cartão, nunca aumenta mesmo pagando em dia.", "2026-11-30", 64, 12),
+        ("user_5", "Melhor banco digital que já usei, recomendo demais o cartão ultravioleta.", "2026-12-01", 39, 5),
+        ("user_6", "   ", "2026-12-01", np.nan, 0),  # empty + missing
+        ("user_7", "Qual o rendimento do CDI hoje nas caixinhas? Alguém sabe? (11) 98765-4321", "2026-12-02", 12, 3),
+        ("user_8", "Cobrança indevida na fatura e suporte lento para resolver o problema.", "2026-12-02", 55, 9),
     ]
-    return pd.DataFrame({
-        "autor_original": [f"user_{i}" for i in range(5)],
-        "texto": textos,
-        "data": pd.date_range("2026-01-01", periods=5),
-        "fonte": "demo",
-        "score": 10,
-        "num_comentarios": 0
-    })
-
-
-# =============================================================================
-# ETAPA 3 E 4: LGPD E LIMPEZA (DORIAN PYLE + PYJANITOR)
-# =============================================================================
-def anonimizar(n):
-    return hashlib.sha256((str(n) + SALT).encode("utf-8")).hexdigest()[:16] if pd.notna(n) and str(n).strip() else "anonimo"
-
-
-def sanitizar(t):
-    if not isinstance(t, str):
-        return ""
-    padroes = {
-        "EMAIL": r"\b[\w\.-]+@[\w\.-]+\.\w+\b",
-        "TELEFONE": r"\b\(?\d{2}\)?\s?\d{4,5}[-\s]?\d{4}\b",
-        "CPF": r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"
-    }
-    for rotulo, padrao in padroes.items():
-        t = re.sub(padrao, f"[{rotulo}_REMOVIDO]", t)
-    return t
-
-
-def limpar_dados(df):
-    df = df.copy()
-    df["autor_hash"] = df["autor_original"].apply(anonimizar)
-    df = df.drop(columns=["autor_original"])  # Remove PII original (LGPD)
-
-    df["texto_sanitizado"] = df["texto"].apply(sanitizar)
-    # Diferenciação Dorian Pyle: empty ("") -> missing (NaN) no texto primário
-    df["texto_sanitizado"] = df["texto_sanitizado"].replace(r"^\s*$", np.nan, regex=True)
-    df["texto_ausente"] = df["texto_sanitizado"].isna()
-    df = df.dropna(subset=["texto_sanitizado"])
-
-    df = df.clean_names()  # pyjanitor -> snake_case
-
-    for col in df.columns:
-        if df[col].isna().any():
-            df[f"{col}_na"] = df[col].isna().astype(int)
-            if pd.api.types.is_numeric_dtype(df[col]):
-                df[col] = df[col].fillna(df[col].median())
-
-    df = df.drop_duplicates(subset=["autor_hash", "texto_sanitizado"], keep="first")
-    return df.reset_index(drop=True)
-
-
-# =============================================================================
-# ETAPA 5: PLN E TF-IDF
-# =============================================================================
-def normalizar(t):
-    if not isinstance(t, str) or not t.strip():
-        return ""
-    if NLP:
-        doc = NLP(t.lower())
-        return " ".join(
-            tok.lemma_ for tok in doc
-            if tok.is_alpha and tok.lemma_ not in STOPWORDS_PT and len(tok.lemma_) > 2
-        )
-    return " ".join(
-        tok for tok in re.findall(r"\b[a-záàâãéêíóôõúç]{3,}\b", t.lower())
-        if tok not in STOPWORDS_PT
+    return pd.DataFrame(
+        dados,
+        columns=["Autor Original", "Texto", "Data", "Score", "Num Comentarios"]
+    ).assign(
+        Data=lambda d: pd.to_datetime(d["Data"]),
+        Fonte="demo/YouTube",
+        **{"Video Titulo": "Análise Nubank 2026"}
     )
 
 
-def vetorizar(df):
+# =============================================================================
+# ETAPA 3 E 4: GOVERNANÇA LGPD, DORIAN PYLE E PYJANITOR
+# =============================================================================
+def anonimizar(nome) -> str:
+    if pd.isna(nome) or not str(nome).strip():
+        return "anonimo"
+    return hashlib.sha256((str(nome) + SALT).encode("utf-8")).hexdigest()[:16]
+
+
+def sanitizar_pii(texto: str) -> tuple[str, int]:
+    """Remove PII por Regex e retorna (texto_sanitizado, qtd_ocorrencias_mascaradas)."""
+    if not isinstance(texto, str):
+        return "", 0
+    padroes = {
+        "EMAIL": r"\b[\w\.-]+@[\w\.-]+\.\w+\b",
+        "TELEFONE": r"\b\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}\b",
+        "CPF": r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"
+    }
+    total_mascarado = 0
+    for rotulo, padrao in padroes.items():
+        texto, n = re.subn(padrao, f"[{rotulo}_REMOVIDO]", texto)
+        total_mascarado += n
+    return texto, total_mascarado
+
+
+def limpar_dados(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    df = df.copy()
+    metricas = {"total_bruto": len(df)}
+
+    # 1. Padronização snake_case com pyjanitor
+    df = df.clean_names()
+
+    # 2. Governança LGPD (Hash SHA-256 + Salt e Regex PII)
+    df["autor_hash"] = df["autor_original"].apply(anonimizar)
+    df = df.drop(columns=["autor_original"])
+
+    resultados_pii = df["texto"].apply(sanitizar_pii)
+    df["texto_sanitizado"] = resultados_pii.apply(lambda x: x[0])
+    metricas["pii_mascarados"] = int(resultados_pii.apply(lambda x: x[1]).sum())
+    df = df.drop(columns=["texto"])  # Elimina texto bruto para evitar vazamento de PII
+
+    # 3. Tratamento de Nulos (Dorian Pyle: Empty -> Missing)
+    df["texto_sanitizado"] = df["texto_sanitizado"].replace(r"^\s*$", np.nan, regex=True)
+    antes_nulos = len(df)
+    df = df.dropna(subset=["texto_sanitizado"]).copy()
+    metricas["removidos_nulos_vazios"] = antes_nulos - len(df)
+
+    # Indicadores de ausência (col_na) e imputação nas variáveis auxiliares
+    for col in ["score", "num_comentarios"]:
+        if col in df.columns:
+            df[f"{col}_na"] = df[col].isna().astype(int)
+            mediana = df[col].median() if not df[col].isna().all() else 0
+            df[col] = df[col].fillna(mediana)
+
+    # 4. Remoção de duplicatas do mesmo autor
+    antes_dup = len(df)
+    df = df.drop_duplicates(subset=["autor_hash", "texto_sanitizado"], keep="first").reset_index(drop=True)
+    metricas["removidos_duplicatas"] = antes_dup - len(df)
+    metricas["total_final"] = len(df)
+
+    return df, metricas
+
+
+# =============================================================================
+# ETAPA 5: NORMALIZAÇÃO TEXTUAL (PLN) E MATRIZ TF-IDF
+# =============================================================================
+def normalizar(texto: str) -> str:
+    if not isinstance(texto, str) or not texto.strip():
+        return ""
+    texto = texto.lower()
+    texto = re.sub(r"http\S+|www\S+", " ", texto)
+    texto = re.sub(r"\[.*?_removido\]", " ", texto)
+
+    if NLP:
+        doc = NLP(texto)
+        tokens = [
+            tok.lemma_ for tok in doc
+            if tok.is_alpha and tok.lemma_ not in STOPWORDS_PT and len(tok.lemma_) > 2
+        ]
+    else:
+        palavras = re.findall(r"\b[a-záàâãéêíóôõúç]{3,}\b", texto)
+        tokens = [STEMMER_PT.stem(p) for p in palavras if p not in STOPWORDS_PT]
+
+    return " ".join(tokens)
+
+
+def vetorizar(df: pd.DataFrame) -> tuple:
     textos_validos = df["texto_normalizado"].fillna("").astype(str)
     textos_validos = textos_validos[textos_validos.str.strip() != ""]
 
     if textos_validos.empty:
-        return None, pd.DataFrame(columns=["termo", "peso_tfidf"])
+        return None, pd.DataFrame(columns=["termo", "peso_tfidf", "tipo"])
 
-    vec = TfidfVectorizer(ngram_range=(1, 2), max_features=3000)
+    vec = TfidfVectorizer(ngram_range=(1, 2), max_features=3000, min_df=1)
     matriz = vec.fit_transform(textos_validos)
     pesos = np.asarray(matriz.mean(axis=0)).ravel()
+
     df_top = (
         pd.DataFrame({"termo": vec.get_feature_names_out(), "peso_tfidf": pesos})
         .sort_values("peso_tfidf", ascending=False)
         .head(20)
         .reset_index(drop=True)
     )
+    df_top["tipo"] = df_top["termo"].apply(lambda x: "Bigrama" if " " in x else "Unigrama")
     return matriz, df_top
 
 
 # =============================================================================
-# ETAPA 6: SENTIMENTO E GRÁFICOS
+# ETAPA 6: SENTIMENTO COM NEGAÇÃO, DETECÇÃO DE SURTOS E RECOMENDAÇÕES
 # =============================================================================
-def sentimento(t):
-    if not isinstance(t, str) or not t.strip():
-        return "neutro"
-    t = t.lower()
-    pos = ["bom", "ótimo", "excelente", "rápido", "gostei", "adorei", "recomendo", "parabéns", "satisfeito", "eficiente", "melhor"]
-    neg = ["péssimo", "ruim", "travando", "erro", "absurdo", "raiva", "difícil", "burocracia", "abusiva", "instável", "caiu", "problema", "indevida"]
-    p = sum(1 for w in pos if w in t)
-    n = sum(1 for w in neg if w in t)
-    return "positivo" if p > n else ("negativo" if n > p else "neutro")
+LEXICO_POS = {
+    "bom", "boa", "ótimo", "ótima", "excelente", "rápido", "rápida", "gostei", "adorei",
+    "recomendo", "parabéns", "satisfeito", "eficiente", "melhor", "fácil", "top", "amo",
+    "maravilhoso", "perfeito", "rendimento", "prático", "seguro", "ajuda", "resolveu"
+}
+LEXICO_NEG = {
+    "péssimo", "péssima", "ruim", "travando", "erro", "absurdo", "raiva", "difícil",
+    "burocracia", "abusiva", "instável", "caiu", "problema", "indevida", "bloqueada",
+    "bloqueado", "lento", "demora", "demorou", "fora", "golpe", "lixo", "horrível",
+    "cancelar", "vergonha", "falha", "pior", "reclame", "juros", "negado"
+}
+NEGACOES = {"não", "nao", "nunca", "nem", "jamais", "nada"}
 
 
-def gerar_graficos(df, df_top):
-    # 1. Top 20 termos TF-IDF
+def analisar_sentimento(texto: str) -> tuple[str, float]:
+    """Classifica polaridade considerando inversão por negação na janela de 2 palavras."""
+    if not isinstance(texto, str) or not texto.strip():
+        return "neutro", 0.0
+
+    palavras = re.findall(r"\b[a-záàâãéêíóôõúç]+\b", texto.lower())
+    score = 0
+    for i, w in enumerate(palavras):
+        janela_anterior = set(palavras[max(0, i - 2):i])
+        tem_negacao = bool(janela_anterior & NEGACOES)
+
+        if w in LEXICO_POS:
+            score += -1 if tem_negacao else 1
+        elif w in LEXICO_NEG:
+            score += 1 if tem_negacao else -1
+
+    polaridade = round(max(-1.0, min(1.0, score / 3.0)), 2)
+    if score > 0:
+        return "positivo", polaridade
+    elif score < 0:
+        return "negativo", polaridade
+    return "neutro", 0.0
+
+
+def detectar_surtos(df: pd.DataFrame) -> pd.DataFrame:
+    """Agrupa menções por dia e marca dias com volume anômalo (média + 1.5*desvio)."""
+    if "data" not in df.columns or df["data"].isna().all():
+        return pd.DataFrame(columns=["dia", "volume", "limiar", "surto"])
+
+    surtos = (
+        pd.to_datetime(df["data"], errors="coerce")
+        .dropna()
+        .dt.date.value_counts()
+        .sort_index()
+        .rename_axis("dia")
+        .reset_index(name="volume")
+    )
+    media = surtos["volume"].mean()
+    desvio = surtos["volume"].std() if len(surtos) > 1 else 0.0
+    limiar = round(media + 1.5 * (0.0 if pd.isna(desvio) else desvio), 2)
+    surtos["limiar"] = limiar
+    surtos["surto"] = surtos["volume"] > limiar
+    return surtos
+
+
+def gerar_recomendacoes(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame) -> list[str]:
+    taxa_neg = (df["sentimento"] == "negativo").mean() * 100
+    top_termos = ", ".join(df_top["termo"].head(3).tolist()) if not df_top.empty else "principais termos"
+    qtd_surtos = int(df_surtos["surto"].sum()) if not df_surtos.empty else 0
+
+    return [
+        f"Priorizar planos de ação sobre os tópicos de maior peso semântico ({top_termos}), alinhando produto e comunicação aos pontos de maior recorrência espontânea.",
+        f"Atuar na redução da taxa de negatividade atual ({taxa_neg:.1f}%) revisando fluxos críticos de atendimento e transparência operacional nos comentários de maior engajamento negativo.",
+        f"Implementar alerta automatizado de crise baseado no limiar estatístico de surtos ({qtd_surtos} pico(s) detectado(s) no período), permitindo resposta rápida em canais públicos."
+    ]
+
+
+# =============================================================================
+# VISUALIZAÇÕES ESTÁTICAS (PARA PDF) + DASHBOARD INTELIGENTE INTERATIVO (HTML)
+# =============================================================================
+def gerar_graficos_estaticos(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame):
+    sns.set_theme(style="whitegrid")
+
+    # 1. Top 20 TF-IDF
     if not df_top.empty:
         plt.figure(figsize=(10, 6))
-        sns.barplot(data=df_top, x="peso_tfidf", y="termo", hue="termo", palette="viridis", legend=False)
-        plt.title("Top 20 termos TF-IDF - YouTube")
+        sns.barplot(data=df_top.head(15), x="peso_tfidf", y="termo", hue="tipo", palette={"Unigrama": "#820AD1", "Bigrama": "#00BFA5"})
+        plt.title(f"Top 15 Termos e Bigramas (TF-IDF) - {MARCA}")
+        plt.xlabel("Peso Médio TF-IDF")
+        plt.ylabel("Termo / N-gram")
         plt.tight_layout()
         plt.savefig(f"{PASTA_SAIDA}/tfidf_top_termos.png", dpi=150)
         plt.close()
 
     # 2. Distribuição de Sentimentos
-    contagem = df["sentimento"].value_counts()
+    ordem = ["positivo", "neutro", "negativo"]
+    contagem = df["sentimento"].value_counts().reindex(ordem, fill_value=0)
     plt.figure(figsize=(7, 5))
-    sns.barplot(x=contagem.index, y=contagem.values, hue=contagem.index, palette="viridis", legend=False)
-    plt.title("Distribuição de Sentimentos")
+    sns.barplot(x=contagem.index, y=contagem.values, hue=contagem.index, palette={"positivo": "#2E7D32", "neutro": "#78909C", "negativo": "#C62828"}, legend=False)
+    plt.title(f"Distribuição de Sentimentos - {MARCA}")
     plt.ylabel("Quantidade de Comentários")
     plt.tight_layout()
     plt.savefig(f"{PASTA_SAIDA}/distribuicao_sentimentos.png", dpi=150)
     plt.close()
 
-    # 3. Surtos de Menções por Data
-    if "data" in df.columns and df["data"].notna().any():
-        surtos = pd.to_datetime(df["data"]).dt.date.value_counts().sort_index()
+    # 3. Evolução Diária e Surtos
+    if not df_surtos.empty:
         plt.figure(figsize=(10, 4))
-        surtos.plot(kind="line", marker="o", color="#820AD1")
-        plt.title("Evolução Diária de Menções (Surtos)")
-        plt.xlabel("Data")
+        plt.plot(df_surtos["dia"].astype(str), df_surtos["volume"], marker="o", color="#820AD1", linewidth=2, label="Menções/dia")
+        plt.axhline(df_surtos["limiar"].iloc[0], color="#C62828", linestyle="--", label=f"Limiar de Surto ({df_surtos['limiar'].iloc[0]})")
+        plt.title(f"Evolução Diária de Menções e Detecção de Surtos - {MARCA}")
+        plt.xticks(rotation=45)
         plt.ylabel("Volume de Comentários")
-        plt.grid(True, linestyle="--", alpha=0.5)
+        plt.legend()
         plt.tight_layout()
         plt.savefig(f"{PASTA_SAIDA}/surtos_mencoes.png", dpi=150)
         plt.close()
 
 
-def main():
-    logger.info("=== INÍCIO (YOUTUBE) ===")
-    df = coletar_youtube("Nubank", max_videos=5, max_coments=50)
-    if df.empty:
-        df = _dados_demo()
+def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame, metricas: dict, recomendacoes: list[str]):
+    """Gera um Dashboard Executivo Interativo em HTML (Plotly) pronto para abrir no navegador."""
+    total = len(df)
+    pos_pct = (df["sentimento"] == "positivo").mean() * 100 if total else 0
+    neg_pct = (df["sentimento"] == "negativo").mean() * 100 if total else 0
+    neu_pct = (df["sentimento"] == "neutro").mean() * 100 if total else 0
+    net_sentiment = pos_pct - neg_pct
 
-    df = limpar_dados(df)
+    # Gráfico 1: TF-IDF Interativo
+    fig_tfidf = px.bar(
+        df_top.head(15).iloc[::-1],
+        x="peso_tfidf", y="termo", color="tipo", orientation="h",
+        color_discrete_map={"Unigrama": "#820AD1", "Bigrama": "#00D4AA"},
+        title="Top 15 Termos e Bigramas (Peso TF-IDF)"
+    )
+    fig_tfidf.update_layout(template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
+
+    # Gráfico 2: Donut de Sentimentos
+    fig_sent = go.Figure(data=[go.Pie(
+        labels=["Positivo", "Neutro", "Negativo"],
+        values=[
+            int((df["sentimento"] == "positivo").sum()),
+            int((df["sentimento"] == "neutro").sum()),
+            int((df["sentimento"] == "negativo").sum())
+        ],
+        hole=0.55,
+        marker=dict(colors=["#2ECC71", "#95A5A6", "#E74C3C"])
+    )])
+    fig_sent.update_layout(title="Distribuição de Polaridade", template="plotly_dark", paper_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
+
+    # Gráfico 3: Série Temporal de Surtos
+    fig_surtos = go.Figure()
+    if not df_surtos.empty:
+        fig_surtos.add_trace(go.Scatter(
+            x=df_surtos["dia"].astype(str), y=df_surtos["volume"],
+            mode="lines+markers", name="Volume Diário", line=dict(color="#A855F7", width=3)
+        ))
+        fig_surtos.add_hline(
+            y=df_surtos["limiar"].iloc[0], line_dash="dash", line_color="#EF4444",
+            annotation_text=f"Limiar de Surto ({df_surtos['limiar'].iloc[0]})"
+        )
+    fig_surtos.update_layout(title="Evolução Diária e Detecção de Surtos", template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
+
+    # Gráfico 4: Engajamento (Likes) por Sentimento
+    fig_eng = px.box(
+        df, x="sentimento", y="score", color="sentimento",
+        color_discrete_map={"positivo": "#2ECC71", "neutro": "#95A5A6", "negativo": "#E74C3C"},
+        title="Engajamento (Likes) por Sentimento"
+    )
+    fig_eng.update_layout(template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", showlegend=False, margin=dict(l=10, r=10, t=45, b=10))
+
+    # Top 5 comentários negativos de maior engajamento (alertas críticos)
+    criticos = df[df["sentimento"] == "negativo"].sort_values("score", ascending=False).head(5)
+    linhas_criticos = "".join(
+        f"<tr><td>{row['autor_hash']}</td><td>{str(row['texto_sanitizado'])[:140]}...</td><td>{int(row['score'])}</td></tr>"
+        for _, row in criticos.iterrows()
+    ) or "<tr><td colspan='3'>Nenhum comentário negativo crítico identificado.</td></tr>"
+
+    lista_rec = "".join(f"<li>{r}</li>" for r in recomendacoes)
+
+    html = f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard Inteligente - Monitoramento {MARCA}</title>
+<script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+<style>
+  body {{ font-family: 'Segoe UI', system-ui, sans-serif; background: #0D1117; color: #E6EDF3; margin: 0; padding: 24px; }}
+  h1 {{ margin: 0 0 6px 0; color: #C084FC; }}
+  .sub {{ color: #8B949E; margin-bottom: 24px; font-size: 14px; }}
+  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-bottom: 24px; }}
+  .card {{ background: #161B22; border: 1px solid #30363D; border-radius: 12px; padding: 18px; }}
+  .card .label {{ font-size: 12px; color: #8B949E; text-transform: uppercase; letter-spacing: 0.5px; }}
+  .card .val {{ font-size: 28px; font-weight: 700; margin-top: 6px; color: #F0F6FC; }}
+  .pos {{ color: #2ECC71 !important; }} .neg {{ color: #E74C3C !important; }} .purp {{ color: #C084FC !important; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; margin-bottom: 24px; }}
+  .panel {{ background: #161B22; border: 1px solid #30363D; border-radius: 12px; padding: 14px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }}
+  th, td {{ padding: 10px; border-bottom: 1px solid #30363D; text-align: left; }}
+  th {{ color: #8B949E; }}
+  ul {{ line-height: 1.7; padding-left: 20px; }}
+</style>
+</head>
+<body>
+  <h1>Dashboard Inteligente de Monitoramento de Marca — {MARCA}</h1>
+  <div class="sub">Fonte: YouTube Data API v3 | PLN: {METODO_PLN} | Conformidade: LGPD (SHA-256 + Regex PII) | Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}</div>
+
+  <div class="kpis">
+    <div class="card"><div class="label">Comentários Válidos</div><div class="val">{total}</div></div>
+    <div class="card"><div class="label">Net Sentiment (NSS)</div><div class="val {'pos' if net_sentiment >= 0 else 'neg'}">{net_sentiment:+.1f}%</div></div>
+    <div class="card"><div class="label">Sentimento Positivo</div><div class="val pos">{pos_pct:.1f}%</div></div>
+    <div class="card"><div class="label">Sentimento Negativo</div><div class="val neg">{neg_pct:.1f}%</div></div>
+    <div class="card"><div class="label">PII Mascarados (LGPD)</div><div class="val purp">{metricas['pii_mascarados']}</div></div>
+    <div class="card"><div class="label">Duplicatas Removidas</div><div class="val">{metricas['removidos_duplicatas']}</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">{fig_tfidf.to_html(full_html=False, include_plotlyjs=False)}</div>
+    <div class="panel">{fig_sent.to_html(full_html=False, include_plotlyjs=False)}</div>
+    <div class="panel">{fig_surtos.to_html(full_html=False, include_plotlyjs=False)}</div>
+    <div class="panel">{fig_eng.to_html(full_html=False, include_plotlyjs=False)}</div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <h3>Alertas Críticos (Comentários Negativos com Maior Engajamento)</h3>
+      <table>
+        <thead><tr><th>Autor (Hash LGPD)</th><th>Comentário Sanitizado</th><th>Likes</th></tr></thead>
+        <tbody>{linhas_criticos}</tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h3>Recomendações Estratégicas Automatizadas</h3>
+      <ul>{lista_rec}</ul>
+    </div>
+  </div>
+</body>
+</html>"""
+
+    caminho_html = f"{PASTA_SAIDA}/dashboard_inteligente.html"
+    with open(caminho_html, "w", encoding="utf-8") as f:
+        f.write(html)
+    logger.info(f"Dashboard interativo salvo em: {caminho_html}")
+
+
+def salvar_resumo_executivo(df: pd.DataFrame, df_top: pd.DataFrame, metricas: dict, recomendacoes: list[str]):
+    """Exporta um resumo pronto para preencher a Seção 5 e 6 do relatório PDF."""
+    dist = df["sentimento"].value_counts(normalize=True).mul(100).round(1)
+    resumo = [
+        f"=== RESUMO EXECUTIVO - MONITORAMENTO {MARCA.upper()} ===",
+        f"Método PLN utilizado: {METODO_PLN}",
+        f"Registros coletados (bruto): {metricas['total_bruto']}",
+        f"Removidos (vazios/nulos): {metricas['removidos_nulos_vazios']}",
+        f"Removidos (duplicatas): {metricas['removidos_duplicatas']}",
+        f"PII mascarados via Regex (LGPD): {metricas['pii_mascarados']}",
+        f"Registros finais analisados: {metricas['total_final']}",
+        "\n--- DISTRIBUIÇÃO DE SENTIMENTOS ---",
+        dist.to_string(),
+        "\n--- TOP 10 TERMOS / BIGRAMAS (TF-IDF) ---",
+        df_top.head(10).to_string(index=False),
+        "\n--- RECOMENDAÇÕES GERENCIAIS ---",
+        *[f"{i+1}. {r}" for i, r in enumerate(recomendacoes)]
+    ]
+    with open(f"{PASTA_SAIDA}/resumo_executivo.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(resumo))
+
+
+# =============================================================================
+# EXECUÇÃO PRINCIPAL
+# =============================================================================
+def main():
+    logger.info(f"=== INÍCIO DO PIPELINE ({MARCA} - YOUTUBE) | PLN: {METODO_PLN} ===")
+    df_bruto = coletar_youtube(MARCA, max_videos=8, max_coments=50)
+    if df_bruto.empty:
+        df_bruto = _dados_demo()
+
+    df, metricas = limpar_dados(df_bruto)
     df["texto_normalizado"] = df["texto_sanitizado"].apply(normalizar)
     _, df_top = vetorizar(df)
-    df["sentimento"] = df["texto_sanitizado"].apply(sentimento)
 
-    gerar_graficos(df, df_top)
-    df.to_csv(f"{PASTA_SAIDA}/resultados.csv", index=False)
+    sentimentos = df["texto_sanitizado"].apply(analisar_sentimento)
+    df["sentimento"] = sentimentos.apply(lambda x: x[0])
+    df["polaridade_score"] = sentimentos.apply(lambda x: x[1])
+
+    df_surtos = detectar_surtos(df)
+    recomendacoes = gerar_recomendacoes(df, df_top, df_surtos)
+
+    gerar_graficos_estaticos(df, df_top, df_surtos)
+    gerar_dashboard_inteligente(df, df_top, df_surtos, metricas, recomendacoes)
+    salvar_resumo_executivo(df, df_top, metricas, recomendacoes)
+
+    df.to_csv(f"{PASTA_SAIDA}/resultados_lgpd.csv", index=False)
     df_top.to_csv(f"{PASTA_SAIDA}/top_tfidf.csv", index=False)
-    logger.info(f"=== CONCLUÍDO | {len(df)} registros salvos em '{PASTA_SAIDA}/' ===")
+
+    logger.info(f"=== CONCLUÍDO | {len(df)} registros processados | Arquivos salvos em '{PASTA_SAIDA}/' ===")
 
 
 if __name__ == "__main__":
