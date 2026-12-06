@@ -1,10 +1,12 @@
 # =============================================================================
-# PIPELINE END-TO-END DE MONITORAMENTO DE MARCA + DASHBOARD INTELIGENTE
+# PIPELINE END-TO-END DE MONITORAMENTO DE MARCA + DASHBOARDS AUTOMATIZADOS
 # Fonte: YouTube Data API v3 | Conformidade: LGPD | PLN: spaCy/NLTK + TF-IDF
 # =============================================================================
 import os
 import re
 import time
+import json
+import zipfile
 import hashlib
 import logging
 import urllib.robotparser
@@ -35,6 +37,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(
 logger = logging.getLogger(__name__)
 
 MARCA = "Nubank"
+ALUNO = "Alexandre Wilfred (AWRS75)"
 SALT = os.getenv("HASH_SALT", "salt_academico_2026")
 PASTA_SAIDA = "outputs"
 os.makedirs(PASTA_SAIDA, exist_ok=True)
@@ -42,7 +45,9 @@ os.makedirs(PASTA_SAIDA, exist_ok=True)
 nltk.download("stopwords", quiet=True)
 nltk.download("rslp", quiet=True)
 STOPWORDS_PT = set(stopwords.words("portuguese")) | {
-    "pra", "pro", "tá", "né", "vcs", "vc", "aqui", "ainda", "sobre", "vai", "vou", "ter", "fazer", "ser"
+    "pra", "pro", "tá", "né", "vcs", "vc", "aqui", "ainda", "sobre",
+    "vai", "vou", "ter", "fazer", "ser", "por", "para", "com", "que",
+    "uma", "uns", "umas", "dos", "das", "nos", "nas", "pelo", "pela"
 }
 STEMMER_PT = RSLPStemmer()
 
@@ -149,10 +154,10 @@ def _dados_demo() -> pd.DataFrame:
         ("user_1", "Adorei a caixinha do Nubank, rendimento ótimo e app muito fácil!", "2026-11-28", 45, 4),
         ("user_2", "Atendimento péssimo no chat, minha conta bloqueada sem motivo. CPF 123.456.789-00", "2026-11-29", 82, 19),
         ("user_3", "App fora do ar e travando na hora do pix! Contato: teste@email.com", "2026-11-30", 120, 31),
-        ("user_3", "App fora do ar e travando na hora do pix! Contato: teste@email.com", "2026-11-30", 120, 31),  # duplicata
+        ("user_3", "App fora do ar e travando na hora do pix! Contato: teste@email.com", "2026-11-30", 120, 31),
         ("user_4", "Não gostei do limite do cartão, nunca aumenta mesmo pagando em dia.", "2026-11-30", 64, 12),
         ("user_5", "Melhor banco digital que já usei, recomendo demais o cartão ultravioleta.", "2026-12-01", 39, 5),
-        ("user_6", "   ", "2026-12-01", np.nan, 0),  # empty + missing
+        ("user_6", "   ", "2026-12-01", np.nan, 0),
         ("user_7", "Qual o rendimento do CDI hoje nas caixinhas? Alguém sabe? (11) 98765-4321", "2026-12-02", 12, 3),
         ("user_8", "Cobrança indevida na fatura e suporte lento para resolver o problema.", "2026-12-02", 55, 9),
     ]
@@ -176,7 +181,6 @@ def anonimizar(nome) -> str:
 
 
 def sanitizar_pii(texto: str) -> tuple[str, int]:
-    """Remove PII por Regex e retorna (texto_sanitizado, qtd_ocorrencias_mascaradas)."""
     if not isinstance(texto, str):
         return "", 0
     padroes = {
@@ -195,32 +199,29 @@ def limpar_dados(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     df = df.copy()
     metricas = {"total_bruto": len(df)}
 
-    # 1. Padronização snake_case com pyjanitor
-    df = df.clean_names()
+    df = df.clean_names()  # pyjanitor -> snake_case
 
-    # 2. Governança LGPD (Hash SHA-256 + Salt e Regex PII)
+    # LGPD: Hash SHA-256 + Salt e Regex PII
     df["autor_hash"] = df["autor_original"].apply(anonimizar)
     df = df.drop(columns=["autor_original"])
 
     resultados_pii = df["texto"].apply(sanitizar_pii)
     df["texto_sanitizado"] = resultados_pii.apply(lambda x: x[0])
     metricas["pii_mascarados"] = int(resultados_pii.apply(lambda x: x[1]).sum())
-    df = df.drop(columns=["texto"])  # Elimina texto bruto para evitar vazamento de PII
+    df = df.drop(columns=["texto"])
 
-    # 3. Tratamento de Nulos (Dorian Pyle: Empty -> Missing)
+    # Dorian Pyle: Empty -> Missing
     df["texto_sanitizado"] = df["texto_sanitizado"].replace(r"^\s*$", np.nan, regex=True)
     antes_nulos = len(df)
     df = df.dropna(subset=["texto_sanitizado"]).copy()
     metricas["removidos_nulos_vazios"] = antes_nulos - len(df)
 
-    # Indicadores de ausência (col_na) e imputação nas variáveis auxiliares
     for col in ["score", "num_comentarios"]:
         if col in df.columns:
             df[f"{col}_na"] = df[col].isna().astype(int)
             mediana = df[col].median() if not df[col].isna().all() else 0
             df[col] = df[col].fillna(mediana)
 
-    # 4. Remoção de duplicatas do mesmo autor
     antes_dup = len(df)
     df = df.drop_duplicates(subset=["autor_hash", "texto_sanitizado"], keep="first").reset_index(drop=True)
     metricas["removidos_duplicatas"] = antes_dup - len(df)
@@ -241,10 +242,17 @@ def normalizar(texto: str) -> str:
 
     if NLP:
         doc = NLP(texto)
-        tokens = [
-            tok.lemma_ for tok in doc
-            if tok.is_alpha and tok.lemma_ not in STOPWORDS_PT and len(tok.lemma_) > 2
-        ]
+        tokens = []
+        for tok in doc:
+            if not tok.is_alpha or tok.is_stop:
+                continue
+            orig = tok.text.lower()
+            if orig in STOPWORDS_PT or len(orig) <= 2:
+                continue
+            # Filtra lemas compostos gerados pelo spaCy PT (ex.: "de o", "em o")
+            for parte in tok.lemma_.lower().split():
+                if parte.isalpha() and len(parte) > 2 and parte not in STOPWORDS_PT:
+                    tokens.append(parte)
     else:
         palavras = re.findall(r"\b[a-záàâãéêíóôõúç]{3,}\b", texto)
         tokens = [STEMMER_PT.stem(p) for p in palavras if p not in STOPWORDS_PT]
@@ -291,7 +299,6 @@ NEGACOES = {"não", "nao", "nunca", "nem", "jamais", "nada"}
 
 
 def analisar_sentimento(texto: str) -> tuple[str, float]:
-    """Classifica polaridade considerando inversão por negação na janela de 2 palavras."""
     if not isinstance(texto, str) or not texto.strip():
         return "neutro", 0.0
 
@@ -315,7 +322,6 @@ def analisar_sentimento(texto: str) -> tuple[str, float]:
 
 
 def detectar_surtos(df: pd.DataFrame) -> pd.DataFrame:
-    """Agrupa menções por dia e marca dias com volume anômalo (média + 1.5*desvio)."""
     if "data" not in df.columns or df["data"].isna().all():
         return pd.DataFrame(columns=["dia", "volume", "limiar", "surto"])
 
@@ -348,12 +354,46 @@ def gerar_recomendacoes(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.Da
 
 
 # =============================================================================
-# VISUALIZAÇÕES ESTÁTICAS (PARA PDF) + DASHBOARD INTELIGENTE INTERATIVO (HTML)
+# SCRIPT JS DE DOWNLOAD AUTOMÁTICO (SEM PRECISAR ATUALIZAR A PÁGINA)
+# =============================================================================
+JS_DOWNLOAD_AUTO = """
+<script>
+async function baixarArquivo(url, nomeArquivo, botao) {
+    const htmlOriginal = botao.innerHTML;
+    botao.disabled = true;
+    botao.innerHTML = 'Baixando...';
+    try {
+        const resp = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+        if (!resp.ok) throw new Error('Arquivo não encontrado (' + resp.status + ')');
+        const blob = await resp.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = blobUrl;
+        a.download = nomeArquivo;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+    } catch (err) {
+        alert('Erro ao baixar ' + nomeArquivo + ': ' + err.message);
+    } finally {
+        setTimeout(() => {
+            botao.disabled = false;
+            botao.innerHTML = htmlOriginal;
+        }, 400);
+    }
+}
+</script>
+"""
+
+
+# =============================================================================
+# VISUALIZAÇÕES ESTÁTICAS, PACOTE ZIP E DASHBOARDS AUTOMATIZADOS
 # =============================================================================
 def gerar_graficos_estaticos(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame):
     sns.set_theme(style="whitegrid")
 
-    # 1. Top 20 TF-IDF
     if not df_top.empty:
         plt.figure(figsize=(10, 6))
         sns.barplot(data=df_top.head(15), x="peso_tfidf", y="termo", hue="tipo", palette={"Unigrama": "#820AD1", "Bigrama": "#00BFA5"})
@@ -364,7 +404,6 @@ def gerar_graficos_estaticos(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: 
         plt.savefig(f"{PASTA_SAIDA}/tfidf_top_termos.png", dpi=150)
         plt.close()
 
-    # 2. Distribuição de Sentimentos
     ordem = ["positivo", "neutro", "negativo"]
     contagem = df["sentimento"].value_counts().reindex(ordem, fill_value=0)
     plt.figure(figsize=(7, 5))
@@ -375,7 +414,6 @@ def gerar_graficos_estaticos(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: 
     plt.savefig(f"{PASTA_SAIDA}/distribuicao_sentimentos.png", dpi=150)
     plt.close()
 
-    # 3. Evolução Diária e Surtos
     if not df_surtos.empty:
         plt.figure(figsize=(10, 4))
         plt.plot(df_surtos["dia"].astype(str), df_surtos["volume"], marker="o", color="#820AD1", linewidth=2, label="Menções/dia")
@@ -389,15 +427,158 @@ def gerar_graficos_estaticos(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: 
         plt.close()
 
 
-def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame, metricas: dict, recomendacoes: list[str]):
-    """Gera um Dashboard Executivo Interativo em HTML (Plotly) pronto para abrir no navegador."""
-    total = len(df)
-    pos_pct = (df["sentimento"] == "positivo").mean() * 100 if total else 0
-    neg_pct = (df["sentimento"] == "negativo").mean() * 100 if total else 0
-    neu_pct = (df["sentimento"] == "neutro").mean() * 100 if total else 0
-    net_sentiment = pos_pct - neg_pct
+def gerar_pacote_zip():
+    """Compacta todos os relatórios e gráficos em um único ZIP para download em 1 clique."""
+    arquivos = [
+        "resultados_lgpd.csv",
+        "top_tfidf.csv",
+        "resumo_executivo.txt",
+        "tfidf_top_termos.png",
+        "distribuicao_sentimentos.png",
+        "surtos_mencoes.png"
+    ]
+    caminho_zip = f"{PASTA_SAIDA}/pacote_completo_relatorios.zip"
+    with zipfile.ZipFile(caminho_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+        for arq in arquivos:
+            caminho = os.path.join(PASTA_SAIDA, arq)
+            if os.path.exists(caminho):
+                zf.write(caminho, arcname=arq)
+    logger.info(f"Pacote ZIP salvo em: {caminho_zip}")
 
-    # Gráfico 1: TF-IDF Interativo
+
+def gerar_index_principal(kpis: dict):
+    """Gera automaticamente o index.html completo com KPIs reais e downloads sem refresh."""
+    ts = int(time.time())
+    html_index = f"""<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Monitoramento de Marca ({MARCA})</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+    <style>
+        body {{ background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }}
+        .navbar {{ background-color: #820AD1; }}
+        .card {{ border: none; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.08); transition: transform 0.25s; }}
+        .card:hover {{ transform: translateY(-4px); }}
+        .card-header {{ background-color: white; border-bottom: 2px solid #820AD1; font-weight: bold; color: #333; border-radius: 10px 10px 0 0 !important; }}
+        .img-fluid {{ border-radius: 6px; }}
+        .btn-download {{ background-color: #820AD1; color: white; border: none; border-radius: 20px; padding: 9px 18px; font-weight: 600; }}
+        .btn-download:hover {{ background-color: #6200a3; color: white; }}
+        .btn-zip {{ background-color: #198754; color: white; border: none; border-radius: 20px; padding: 9px 20px; font-weight: 600; }}
+        .btn-zip:hover {{ background-color: #146c43; color: white; }}
+        .btn-plotly {{ background-color: #161B22; color: #00D4AA; border: 1px solid #00D4AA; border-radius: 20px; padding: 8px 18px; font-weight: 600; text-decoration: none; }}
+        .btn-plotly:hover {{ background-color: #00D4AA; color: #161B22; }}
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-dark mb-4">
+        <div class="container-fluid px-4">
+            <span class="navbar-brand mb-0 h1"><i class="bi bi-graph-up-arrow"></i> Dashboard de BI - Monitoramento de Marca ({MARCA})</span>
+            <div class="d-flex align-items-center gap-3">
+                <a href="outputs/dashboard_inteligente.html" target="_blank" class="btn btn-plotly btn-sm">
+                    <i class="bi bi-stars"></i> Abrir Dashboard Interativo (Plotly)
+                </a>
+                <span class="navbar-text text-white">Aluno: {ALUNO}</span>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <div class="row mb-4 text-center g-3">
+            <div class="col-md-3">
+                <div class="card p-3">
+                    <h6 class="text-primary text-uppercase">Total Analisado</h6>
+                    <h2 class="fw-bold">{kpis['total']}</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card p-3">
+                    <h6 class="text-success text-uppercase">Positivo</h6>
+                    <h2 class="fw-bold text-success">{kpis['pos_pct']:.1f}%</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card p-3">
+                    <h6 class="text-danger text-uppercase">Negativo</h6>
+                    <h2 class="fw-bold text-danger">{kpis['neg_pct']:.1f}%</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card p-3">
+                    <h6 class="text-secondary text-uppercase">Neutro</h6>
+                    <h2 class="fw-bold text-secondary">{kpis['neu_pct']:.1f}%</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-md-6 mb-4">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-bar-chart-line"></i> Termos de Maior Peso (TF-IDF)</div>
+                    <div class="card-body text-center">
+                        <img src="outputs/tfidf_top_termos.png?t={ts}" class="img-fluid" alt="Gráfico TF-IDF">
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-6 mb-4">
+                <div class="card h-100">
+                    <div class="card-header"><i class="bi bi-pie-chart"></i> Distribuição de Sentimentos</div>
+                    <div class="card-body text-center">
+                        <img src="outputs/distribuicao_sentimentos.png?t={ts}" class="img-fluid" alt="Gráfico de Sentimentos">
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-12 mb-4">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-activity"></i> Surtos de Menções ao Longo do Tempo</div>
+                    <div class="card-body text-center">
+                        <img src="outputs/surtos_mencoes.png?t={ts}" class="img-fluid w-75" alt="Gráfico Surtos de Menções">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row mt-2 mb-5">
+            <div class="col-md-12">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-download"></i> Downloads Automáticos (Clique em quantos quiser sem atualizar)</div>
+                    <div class="card-body d-flex justify-content-center gap-2 flex-wrap">
+                        <button type="button" class="btn btn-zip m-1" onclick="baixarArquivo('outputs/pacote_completo_relatorios.zip', 'pacote_completo_relatorios.zip', this)">
+                            <i class="bi bi-file-earmark-zip"></i> Baixar Tudo (.ZIP)
+                        </button>
+                        <button type="button" class="btn btn-download m-1" onclick="baixarArquivo('outputs/resultados_lgpd.csv', 'resultados_lgpd.csv', this)">
+                            <i class="bi bi-file-earmark-spreadsheet"></i> Resultados (LGPD CSV)
+                        </button>
+                        <button type="button" class="btn btn-download m-1" onclick="baixarArquivo('outputs/top_tfidf.csv', 'top_tfidf.csv', this)">
+                            <i class="bi bi-file-earmark-spreadsheet"></i> Top TF-IDF (CSV)
+                        </button>
+                        <button type="button" class="btn btn-download m-1" onclick="baixarArquivo('outputs/resumo_executivo.txt', 'resumo_executivo.txt', this)">
+                            <i class="bi bi-file-earmark-text"></i> Resumo Executivo (TXT)
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="text-center py-3 bg-dark text-white">
+        <p class="mb-0">Trabalho Final - Análise de Dados de Redes Sociais para Monitoramento de Marca | Faculdade Senac CE | Atualizado em {datetime.now().strftime('%d/%m/%Y %H:%M')}</p>
+    </footer>
+    {JS_DOWNLOAD_AUTO}
+</body>
+</html>"""
+
+    with open("index.html", "w", encoding="utf-8") as f:
+        f.write(html_index)
+    logger.info("Painel principal atualizado automaticamente em: index.html")
+
+
+def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surtos: pd.DataFrame, metricas: dict, kpis: dict, recomendacoes: list[str]):
+    """Gera Dashboard Executivo Interativo (Plotly) com downloads automáticos sem refresh."""
     fig_tfidf = px.bar(
         df_top.head(15).iloc[::-1],
         x="peso_tfidf", y="termo", color="tipo", orientation="h",
@@ -406,7 +587,6 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
     )
     fig_tfidf.update_layout(template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
 
-    # Gráfico 2: Donut de Sentimentos
     fig_sent = go.Figure(data=[go.Pie(
         labels=["Positivo", "Neutro", "Negativo"],
         values=[
@@ -419,7 +599,6 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
     )])
     fig_sent.update_layout(title="Distribuição de Polaridade", template="plotly_dark", paper_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
 
-    # Gráfico 3: Série Temporal de Surtos
     fig_surtos = go.Figure()
     if not df_surtos.empty:
         fig_surtos.add_trace(go.Scatter(
@@ -432,7 +611,6 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
         )
     fig_surtos.update_layout(title="Evolução Diária e Detecção de Surtos", template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", margin=dict(l=10, r=10, t=45, b=10))
 
-    # Gráfico 4: Engajamento (Likes) por Sentimento
     fig_eng = px.box(
         df, x="sentimento", y="score", color="sentimento",
         color_discrete_map={"positivo": "#2ECC71", "neutro": "#95A5A6", "negativo": "#E74C3C"},
@@ -440,7 +618,6 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
     )
     fig_eng.update_layout(template="plotly_dark", paper_bgcolor="#161B22", plot_bgcolor="#161B22", showlegend=False, margin=dict(l=10, r=10, t=45, b=10))
 
-    # Top 5 comentários negativos de maior engajamento (alertas críticos)
     criticos = df[df["sentimento"] == "negativo"].sort_values("score", ascending=False).head(5)
     linhas_criticos = "".join(
         f"<tr><td>{row['autor_hash']}</td><td>{str(row['texto_sanitizado'])[:140]}...</td><td>{int(row['score'])}</td></tr>"
@@ -465,11 +642,18 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
   .card .val {{ font-size: 28px; font-weight: 700; margin-top: 6px; color: #F0F6FC; }}
   .pos {{ color: #2ECC71 !important; }} .neg {{ color: #E74C3C !important; }} .purp {{ color: #C084FC !important; }}
   .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; margin-bottom: 24px; }}
-  .panel {{ background: #161B22; border: 1px solid #30363D; border-radius: 12px; padding: 14px; }}
+  .panel {{ background: #161B22; border: 1px solid #30363D; border-radius: 12px; padding: 16px; }}
   table {{ width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }}
   th, td {{ padding: 10px; border-bottom: 1px solid #30363D; text-align: left; }}
   th {{ color: #8B949E; }}
   ul {{ line-height: 1.7; padding-left: 20px; }}
+  .downloads {{ display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }}
+  .btn {{ padding: 10px 20px; border-radius: 22px; border: none; cursor: pointer; text-decoration: none; font-weight: 600; font-size: 14px; transition: opacity 0.2s; }}
+  .btn:hover {{ opacity: 0.85; }}
+  .btn-roxo {{ background: #820AD1; color: #FFFFFF; }}
+  .btn-verde {{ background: #00D4AA; color: #0D1117; }}
+  .btn-zip {{ background: #2ECC71; color: #0D1117; }}
+  .btn-cinza {{ background: #30363D; color: #E6EDF3; display: inline-block; }}
 </style>
 </head>
 <body>
@@ -477,10 +661,10 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
   <div class="sub">Fonte: YouTube Data API v3 | PLN: {METODO_PLN} | Conformidade: LGPD (SHA-256 + Regex PII) | Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')}</div>
 
   <div class="kpis">
-    <div class="card"><div class="label">Comentários Válidos</div><div class="val">{total}</div></div>
-    <div class="card"><div class="label">Net Sentiment (NSS)</div><div class="val {'pos' if net_sentiment >= 0 else 'neg'}">{net_sentiment:+.1f}%</div></div>
-    <div class="card"><div class="label">Sentimento Positivo</div><div class="val pos">{pos_pct:.1f}%</div></div>
-    <div class="card"><div class="label">Sentimento Negativo</div><div class="val neg">{neg_pct:.1f}%</div></div>
+    <div class="card"><div class="label">Comentários Válidos</div><div class="val">{kpis['total']}</div></div>
+    <div class="card"><div class="label">Net Sentiment (NSS)</div><div class="val {'pos' if kpis['net_sentiment'] >= 0 else 'neg'}">{kpis['net_sentiment']:+.1f}%</div></div>
+    <div class="card"><div class="label">Sentimento Positivo</div><div class="val pos">{kpis['pos_pct']:.1f}%</div></div>
+    <div class="card"><div class="label">Sentimento Negativo</div><div class="val neg">{kpis['neg_pct']:.1f}%</div></div>
     <div class="card"><div class="label">PII Mascarados (LGPD)</div><div class="val purp">{metricas['pii_mascarados']}</div></div>
     <div class="card"><div class="label">Duplicatas Removidas</div><div class="val">{metricas['removidos_duplicatas']}</div></div>
   </div>
@@ -505,6 +689,18 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
       <ul>{lista_rec}</ul>
     </div>
   </div>
+
+  <div class="panel" style="text-align: center;">
+    <h3>Downloads Automáticos (Sem precisar atualizar a página)</h3>
+    <div class="downloads">
+      <button type="button" class="btn btn-zip" onclick="baixarArquivo('pacote_completo_relatorios.zip', 'pacote_completo_relatorios.zip', this)">Baixar Tudo (.ZIP)</button>
+      <button type="button" class="btn btn-roxo" onclick="baixarArquivo('resultados_lgpd.csv', 'resultados_lgpd.csv', this)">Resultados (LGPD CSV)</button>
+      <button type="button" class="btn btn-roxo" onclick="baixarArquivo('top_tfidf.csv', 'top_tfidf.csv', this)">Top TF-IDF (CSV)</button>
+      <button type="button" class="btn btn-verde" onclick="baixarArquivo('resumo_executivo.txt', 'resumo_executivo.txt', this)">Resumo Executivo (TXT)</button>
+      <a href="../index.html" class="btn btn-cinza">Voltar ao Painel Principal</a>
+    </div>
+  </div>
+  {JS_DOWNLOAD_AUTO}
 </body>
 </html>"""
 
@@ -515,7 +711,6 @@ def gerar_dashboard_inteligente(df: pd.DataFrame, df_top: pd.DataFrame, df_surto
 
 
 def salvar_resumo_executivo(df: pd.DataFrame, df_top: pd.DataFrame, metricas: dict, recomendacoes: list[str]):
-    """Exporta um resumo pronto para preencher a Seção 5 e 6 do relatório PDF."""
     dist = df["sentimento"].value_counts(normalize=True).mul(100).round(1)
     resumo = [
         f"=== RESUMO EXECUTIVO - MONITORAMENTO {MARCA.upper()} ===",
@@ -553,17 +748,36 @@ def main():
     df["sentimento"] = sentimentos.apply(lambda x: x[0])
     df["polaridade_score"] = sentimentos.apply(lambda x: x[1])
 
+    total = len(df)
+    pos_pct = (df["sentimento"] == "positivo").mean() * 100 if total else 0.0
+    neg_pct = (df["sentimento"] == "negativo").mean() * 100 if total else 0.0
+    neu_pct = (df["sentimento"] == "neutro").mean() * 100 if total else 0.0
+    kpis = {
+        "total": total,
+        "pos_pct": round(pos_pct, 1),
+        "neg_pct": round(neg_pct, 1),
+        "neu_pct": round(neu_pct, 1),
+        "net_sentiment": round(pos_pct - neg_pct, 1)
+    }
+
     df_surtos = detectar_surtos(df)
     recomendacoes = gerar_recomendacoes(df, df_top, df_surtos)
 
-    gerar_graficos_estaticos(df, df_top, df_surtos)
-    gerar_dashboard_inteligente(df, df_top, df_surtos, metricas, recomendacoes)
-    salvar_resumo_executivo(df, df_top, metricas, recomendacoes)
-
+    # Exporta dados e gráficos
     df.to_csv(f"{PASTA_SAIDA}/resultados_lgpd.csv", index=False)
     df_top.to_csv(f"{PASTA_SAIDA}/top_tfidf.csv", index=False)
+    with open(f"{PASTA_SAIDA}/metricas.json", "w", encoding="utf-8") as f:
+        json.dump({**metricas, **kpis}, f, ensure_ascii=False, indent=2)
 
-    logger.info(f"=== CONCLUÍDO | {len(df)} registros processados | Arquivos salvos em '{PASTA_SAIDA}/' ===")
+    salvar_resumo_executivo(df, df_top, metricas, recomendacoes)
+    gerar_graficos_estaticos(df, df_top, df_surtos)
+    gerar_pacote_zip()
+
+    # Gera os dois dashboards já sincronizados com os números reais
+    gerar_index_principal(kpis)
+    gerar_dashboard_inteligente(df, df_top, df_surtos, metricas, kpis, recomendacoes)
+
+    logger.info(f"=== CONCLUÍDO | {total} registros | Dashboards e ZIP prontos! ===")
 
 
 if __name__ == "__main__":

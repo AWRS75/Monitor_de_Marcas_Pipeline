@@ -1,0 +1,12 @@
+{
+  "total_bruto": 181,
+  "pii_mascarados": 0,
+  "removidos_nulos_vazios": 0,
+  "removidos_duplicatas": 0,
+  "total_final": 181,
+  "total": 181,
+  "pos_pct": 29.8,
+  "neg_pct": 5.0,
+  "neu_pct": 65.2,
+  "net_sentiment": 24.9
+}
