@@ -1,31 +1,31 @@
 === RESUMO EXECUTIVO - MONITORAMENTO NUBANK ===
 Método PLN utilizado: spaCy (Lemmatization)
-Registros coletados (bruto): 151
+Registros coletados (bruto): 199
 Removidos (vazios/nulos): 0
 Removidos (duplicatas): 0
 PII mascarados via Regex (LGPD): 0
-Registros finais analisados: 151
+Registros finais analisados: 199
 
 --- DISTRIBUIÇÃO DE SENTIMENTOS ---
 sentimento
-neutro      70.2
-positivo    25.8
-negativo     4.0
+neutro      66.8
+positivo    28.6
+negativo     4.5
 
 --- TOP 10 TERMOS / BIGRAMAS (TF-IDF) ---
    termo  peso_tfidf     tipo
-      de    0.037215 Unigrama
-      em    0.036418 Unigrama
-     bom    0.031147 Unigrama
-caixinha    0.025143 Unigrama
-  nubank    0.024913 Unigrama
-  render    0.024722 Unigrama
-   vídeo    0.022752 Unigrama
-   turbo    0.017666 Unigrama
-parabéns    0.017092 Unigrama
-     por    0.015676 Unigrama
+      de    0.035829 Unigrama
+      em    0.031273 Unigrama
+     bom    0.029368 Unigrama
+   vídeo    0.022871 Unigrama
+  nubank    0.019943 Unigrama
+caixinha    0.018967 Unigrama
+     por    0.018664 Unigrama
+parabéns    0.018374 Unigrama
+   turbo    0.015720 Unigrama
+    cris    0.014920 Unigrama
 
 --- RECOMENDAÇÕES GERENCIAIS ---
 1. Priorizar planos de ação sobre os tópicos de maior peso semântico (de, em, bom), alinhando produto e comunicação aos pontos de maior recorrência espontânea.
-2. Atuar na redução da taxa de negatividade atual (4.0%) revisando fluxos críticos de atendimento e transparência operacional nos comentários de maior engajamento negativo.
-3. Implementar alerta automatizado de crise baseado no limiar estatístico de surtos (7 pico(s) detectado(s) no período), permitindo resposta rápida em canais públicos.
+2. Atuar na redução da taxa de negatividade atual (4.5%) revisando fluxos críticos de atendimento e transparência operacional nos comentários de maior engajamento negativo.
+3. Implementar alerta automatizado de crise baseado no limiar estatístico de surtos (4 pico(s) detectado(s) no período), permitindo resposta rápida em canais públicos.

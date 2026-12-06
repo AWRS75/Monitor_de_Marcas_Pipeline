@@ -21,7 +21,6 @@
 </head>
 <body>
 
-    <!-- Barra de Navegação -->
     <nav class="navbar navbar-dark mb-4">
         <div class="container-fluid px-4">
             <span class="navbar-brand mb-0 h1"><i class="bi bi-graph-up-arrow"></i> Dashboard de BI - Monitoramento de Marca</span>
@@ -29,13 +28,12 @@
                 <a href="outputs/dashboard_inteligente.html" target="_blank" class="btn btn-plotly btn-sm">
                     <i class="bi bi-stars"></i> Abrir Dashboard Interativo (Plotly)
                 </a>
-                <span class="navbar-text text-white">Aluno: AWRS75</span>
+                <span class="navbar-text text-white">Aluno: Alexandre Wilfred (AWRS75)</span>
             </div>
         </div>
     </nav>
 
     <div class="container">
-        <!-- Cartões de Resumo (preenchidos dinamicamente pelo CSV) -->
         <div class="row mb-4 text-center g-3">
             <div class="col-md-3">
                 <div class="card p-3">
@@ -49,66 +47,4 @@
                     <h2 class="fw-bold text-success" id="kpi-pos">--%</h2>
                 </div>
             </div>
-            <div class="col-md-3">
-                <div class="card p-3">
-                    <h6 class="text-danger text-uppercase">Negativo</h6>
-                    <h2 class="fw-bold text-danger" id="kpi-neg">--%</h2>
-                </div>
-            </div>
-            <div class="col-md-3">
-                <div class="card p-3">
-                    <h6 class="text-secondary text-uppercase">Neutro</h6>
-                    <h2 class="fw-bold text-secondary" id="kpi-neu">--%</h2>
-                </div>
-            </div>
-        </div>
-
-        <!-- Área de Gráficos -->
-        <div class="row">
-            <div class="col-md-6 mb-4">
-                <div class="card h-100">
-                    <div class="card-header"><i class="bi bi-bar-chart-line"></i> Termos de Maior Peso (TF-IDF)</div>
-                    <div class="card-body text-center">
-                        <img src="outputs/tfidf_top_termos.png" class="img-fluid" alt="Gráfico TF-IDF">
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-6 mb-4">
-                <div class="card h-100">
-                    <div class="card-header"><i class="bi bi-pie-chart"></i> Distribuição de Sentimentos</div>
-                    <div class="card-body text-center">
-                        <img src="outputs/distribuicao_sentimentos.png" class="img-fluid" alt="Gráfico de Sentimentos">
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-12 mb-4">
-                <div class="card">
-                    <div class="card-header"><i class="bi bi-activity"></i> Surtos de Menções ao Longo do Tempo</div>
-                    <div class="card-body text-center">
-                        <img src="outputs/surtos_mencoes.png"
-                             onerror="this.onerror=null; this.src='outputs/serie_temporal.png';"
-                             class="img-fluid w-75"
-                             alt="Gráfico Surtos de Menções">
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Área de Downloads -->
-        <div class="row mt-2 mb-5">
-            <div class="col-md-12">
-                <div class="card">
-                    <div class="card-header"><i class="bi bi-download"></i> Downloads de Dados e Relatórios</div>
-                    <div class="card-body d-flex justify-content-around flex-wrap">
-                        <a href="outputs/resultados_lgpd.csv" download class="btn btn-download m-2" id="link-resultados">
-                            <i class="bi bi-file-earmark-spreadsheet"></i> Resultados Completos (LGPD)
-                        </a>
-                        <a href="outputs/top_tfidf.csv" download class="btn btn-download m-2">
-                            <i class="bi bi-file-earmark-spreadsheet"></i> Top Termos TF-IDF
-                        </a>
-                        <a href="outputs/resumo_executivo.txt" download class="btn btn-download m-2">
-                            <i class="bi bi-file-earmark-text"></i> Resumo Executivo (TXT)
-                        </a>
-                        <a href="outputs/dashboard_inteligente.html"
+            <div class
